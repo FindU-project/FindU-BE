@@ -1,10 +1,13 @@
+import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app import models
 from app.database import engine
+from app.exceptions import APIException, api_exception_handler
+from app.routers import items
 
-# 서버 시작 시 Supabase DB에 테이블 자동 생성
 models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
@@ -13,7 +16,6 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# 프론트엔드 연동을 위한 CORS 허용 설정
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -21,6 +23,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 공통 에러 포맷 핸들러 등록
+app.add_exception_handler(APIException, api_exception_handler)
+
+# 업로드된 이미지 정적 파일 서빙 (/uploads/파일명)
+os.makedirs("uploads", exist_ok=True)
+app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+# 게시물 API 라우터 연결
+app.include_router(items.router)
 
 
 @app.get("/")
