@@ -8,9 +8,9 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.sql import func
 
 from app.database import Base
 
@@ -38,33 +38,25 @@ class Post(Base):
 class PostEmbedding(Base):
     __tablename__ = "post_embeddings"
 
-    post_id = Column(
-        BigInteger,
-        ForeignKey("posts.post_id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    embedding = Column(JSONB, nullable=False)
+    post_id = Column(BigInteger, ForeignKey("posts.post_id", ondelete="CASCADE"), primary_key=True)
+    image_embedding = Column(JSONB, nullable=True)
+    text_embedding = Column(JSONB, nullable=True)
     model_id = Column(String(100), nullable=False)
     dimension = Column(Integer, nullable=False)
-    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class MatchResult(Base):
     __tablename__ = "match_results"
 
     match_id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
-    query_post_id = Column(
-        BigInteger,
-        ForeignKey("posts.post_id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    matched_post_id = Column(
-        BigInteger,
-        ForeignKey("posts.post_id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    image_similarity = Column(Float, nullable=False)
-    metadata_score = Column(Float, nullable=False)
+    query_post_id = Column(BigInteger, ForeignKey("posts.post_id", ondelete="CASCADE"), nullable=False, index=True)
+    matched_post_id = Column(BigInteger, ForeignKey("posts.post_id", ondelete="CASCADE"), nullable=False)
+    image_similarity = Column(Float, nullable=True)
+    text_image_similarity = Column(Float, nullable=True)
+    category_score = Column(Float, nullable=True)
+    location_score = Column(Float, nullable=True)
+    time_score = Column(Float, nullable=True)
     final_score = Column(Float, nullable=False)
-    rank = Column(Integer, nullable=False)  # 1~5
-    created_at = Column(DateTime, nullable=False, server_default=func.now())
+    rank = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

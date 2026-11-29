@@ -1,9 +1,10 @@
-# 게시물/등록 수정 응답을 지연시키지 않도록 백그라운드에서 AI 서버 호출 및 DB 저장 처리
+# 게시물 등록/수정 응답을 지연시키지 않도록 백그라운드에서 AI 서버 호출 및 DB 저장 처리
 
+from datetime import date
 import math
 import os
 import random
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import httpx
 from sqlalchemy.orm import Session
@@ -23,7 +24,9 @@ def _extract_local_image_path(image_url: str) -> str:
     return image_url
 
 
-def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
+def _cosine_similarity(
+    vec_a: Optional[List[float]], vec_b: Optional[List[float]]
+) -> float:
     if not vec_a or not vec_b or len(vec_a) != len(vec_b):
         return 0.0
     dot = sum(a * b for a, b in zip(vec_a, vec_b))
@@ -34,17 +37,41 @@ def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
     return max(0.0, min(1.0, dot / (norm_a * norm_b)))
 
 
-def _mock_embed(file_path: str) -> Dict[str, Any]:
-    # 파일명 기준 시드로 일관된 512차원 테스트 벡터 생성
-    rng = random.Random(file_path)
-    raw = [rng.uniform(-1.0, 1.0) for _ in range(512)]
+def _make_mock_vector(seed_text: str, dim: int = 512) -> List[float]:
+    rng = random.Random(seed_text)
+    raw = [rng.uniform(-1.0, 1.0) for _ in range(dim)]
     norm = math.sqrt(sum(x * x for x in raw)) or 1.0
-    embedding = [round(x / norm, 6) for x in raw]
+    return [round(x / norm, 6) for x in raw]
+
+
+def _mock_embed(
+    image_url: Optional[str], text_fields: Dict[str, str]
+) -> Dict[str, Any]:
+    # 이미지가 있을 때만 image_embedding 생성, 텍스트는 항상 text_embedding 생성
+    image_embedding = _make_mock_vector(image_url) if image_url else None
+    combined_text = " ".join(v for v in text_fields.values() if v).strip()
+    text_embedding = _make_mock_vector(f"text:{combined_text}") if combined_text else None
+
     return {
-        "embedding": embedding,
+        "image_embedding": image_embedding,
+        "text_embedding": text_embedding,
         "dimension": 512,
         "model_id": "mock-clip-vit-b32",
     }
+
+
+def _calc_mock_time_score(date_a: str, date_b: str) -> float:
+    try:
+        diff_days = abs((date.fromisoformat(date_a) - date.fromisoformat(date_b)).days)
+        if diff_days == 0:
+            return 1.0
+        if diff_days <= 1:
+            return 0.8
+        if diff_days <= 3:
+            return 0.5
+        return 0.2
+    except Exception:
+        return 0.5
 
 
 def _mock_match(
@@ -52,24 +79,56 @@ def _mock_match(
 ) -> List[Dict[str, Any]]:
     scored = []
     for cand in candidates:
-        img_sim = _cosine_similarity(query["embedding"], cand["embedding"])
-        # Mock 환경에서도 매칭 동작을 쉽게 확인할 수 있도록 기본 유사도 보정
-        img_sim = round(0.65 + (img_sim * 0.35), 4)
+        q_img = query.get("image_embedding")
+        c_img = cand.get("image_embedding")
+        q_txt = query.get("text_embedding")
+        c_txt = cand.get("text_embedding")
 
-        meta_points = 0.0
-        if query["category"] == cand["category"]:
-            meta_points += 0.5
-        if query.get("color") and query.get("color") == cand.get("color"):
-            meta_points += 0.25
-        if query["location"] == cand["location"]:
-            meta_points += 0.25
+        # 1. 이미지 간 유사도 (양쪽 다 이미지가 있을 때만 계산)
+        img_sim: Optional[float] = None
+        if q_img and c_img:
+            raw_img = _cosine_similarity(q_img, c_img)
+            img_sim = round(0.65 + (raw_img * 0.35), 4)
 
-        final_score = round((img_sim * 0.7) + (meta_points * 0.3), 4)
+        # 2. 텍스트-이미지(또는 텍스트-텍스트) 유사도
+        text_img_sim: Optional[float] = None
+        if q_txt and c_img:
+            raw_ti = _cosine_similarity(q_txt, c_img)
+            text_img_sim = round(0.60 + (raw_ti * 0.40), 4)
+        elif q_img and c_txt:
+            raw_ti = _cosine_similarity(q_img, c_txt)
+            text_img_sim = round(0.60 + (raw_ti * 0.40), 4)
+        elif q_txt and c_txt:
+            raw_ti = _cosine_similarity(q_txt, c_txt)
+            text_img_sim = round(0.60 + (raw_ti * 0.40), 4)
+
+        # 3. 메타데이터 세부 점수 3종 (카테고리 / 장소 / 시간)
+        category_score = 1.0 if query["category"] == cand["category"] else 0.0
+        location_score = 1.0 if query["location"] == cand["location"] else 0.2
+        time_score = _calc_mock_time_score(query["date"], cand["date"])
+
+        # 가중합 계산 (초기 가중치: 이미지 50%, 텍스트-이미지 20%, 카테고리 15%, 장소 10%, 시간 5%)
+        weighted_items = [
+            (img_sim, 0.50),
+            (text_img_sim, 0.20),
+            (category_score, 0.15),
+            (location_score, 0.10),
+            (time_score, 0.05),
+        ]
+        valid_items = [(score, w) for score, w in weighted_items if score is not None]
+        total_weight = sum(w for _, w in valid_items) or 1.0
+        final_score = round(
+            sum(score * w for score, w in valid_items) / total_weight, 4
+        )
+
         scored.append(
             {
                 "post_id": cand["post_id"],
                 "image_similarity": img_sim,
-                "metadata_score": round(meta_points, 4),
+                "text_image_similarity": text_img_sim,
+                "category_score": category_score,
+                "location_score": location_score,
+                "time_score": time_score,
                 "final_score": final_score,
             }
         )
@@ -82,28 +141,42 @@ def _mock_match(
     return results
 
 
-async def _request_embedding(image_url: str) -> Dict[str, Any]:
-    if AI_MOCK_MODE:
-        return _mock_embed(image_url)
+async def _request_embedding(post: models.Post) -> Dict[str, Any]:
+    form_data = {
+        "title": post.title or "",
+        "category": post.category or "",
+        "color": post.color or "",
+        "description": post.description or "",
+    }
 
-    # 로컬 경로면 디스크에서 읽고, 클라우드 URL이면 다운로드해서 AI 서버로 전달
-    if "/uploads/" in image_url or not image_url.startswith(("http://", "https://")):
-        local_path = _extract_local_image_path(image_url)
-        filename = os.path.basename(local_path)
-        with open(local_path, "rb") as f:
-            image_bytes = f.read()
-        content_type = "image/jpeg"
-    else:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            img_resp = await client.get(image_url)
-            img_resp.raise_for_status()
-            image_bytes = img_resp.content
-            content_type = img_resp.headers.get("content-type", "image/jpeg")
-        filename = image_url.split("/")[-1].split("?")[0] or "image.jpg"
+    if AI_MOCK_MODE:
+        return _mock_embed(post.image_url, form_data)
+
+    files = None
+    if post.image_url:
+        # 로컬 경로면 디스크에서 읽고, 클라우드 URL이면 다운로드해서 AI 서버로 전달
+        if "/uploads/" in post.image_url or not post.image_url.startswith(
+            ("http://", "https://")
+        ):
+            local_path = _extract_local_image_path(post.image_url)
+            filename = os.path.basename(local_path)
+            with open(local_path, "rb") as f:
+                image_bytes = f.read()
+            content_type = "image/jpeg"
+        else:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                img_resp = await client.get(post.image_url)
+                img_resp.raise_for_status()
+                image_bytes = img_resp.content
+                content_type = img_resp.headers.get("content-type", "image/jpeg")
+            filename = post.image_url.split("/")[-1].split("?")[0] or "image.jpg"
+
+        files = {"image": (filename, image_bytes, content_type)}
 
     async with httpx.AsyncClient(timeout=15.0) as client:
-        files = {"image": (filename, image_bytes, content_type)}
-        resp = await client.post(f"{AI_SERVER_URL}/ai/embed", files=files)
+        resp = await client.post(
+            f"{AI_SERVER_URL}/ai/embed", data=form_data, files=files
+        )
         resp.raise_for_status()
         return resp.json()
 
@@ -153,22 +226,28 @@ async def _execute_matching(
     query_payload = {
         "post_id": post.post_id,
         "type": post.type,
+        "title": post.title,
         "category": post.category,
         "color": post.color,
         "location": post.location,
         "date": post.date.isoformat(),
-        "embedding": emb_row.embedding,
+        "description": post.description,
+        "image_embedding": emb_row.image_embedding,
+        "text_embedding": emb_row.text_embedding,
     }
 
     candidates_payload = [
         {
             "post_id": cand_post.post_id,
             "type": cand_post.type,
+            "title": cand_post.title,
             "category": cand_post.category,
             "color": cand_post.color,
             "location": cand_post.location,
             "date": cand_post.date.isoformat(),
-            "embedding": cand_emb.embedding,
+            "description": cand_post.description,
+            "image_embedding": cand_emb.image_embedding,
+            "text_embedding": cand_emb.text_embedding,
         }
         for cand_post, cand_emb in candidate_rows
     ]
@@ -185,8 +264,11 @@ async def _execute_matching(
             models.MatchResult(
                 query_post_id=post.post_id,
                 matched_post_id=m["post_id"],
-                image_similarity=m["image_similarity"],
-                metadata_score=m["metadata_score"],
+                image_similarity=m.get("image_similarity"),
+                text_image_similarity=m.get("text_image_similarity"),
+                category_score=m.get("category_score"),
+                location_score=m.get("location_score"),
+                time_score=m.get("time_score"),
                 final_score=m["final_score"],
                 rank=m["rank"],
             )
@@ -197,10 +279,10 @@ async def run_embed_and_match(post_id: int) -> None:
     db = SessionLocal()
     try:
         post = db.query(models.Post).filter(models.Post.post_id == post_id).first()
-        if not post or not post.image_url:
+        if not post:
             return
 
-        embed_res = await _request_embedding(post.image_url)
+        embed_res = await _request_embedding(post)
 
         emb_row = (
             db.query(models.PostEmbedding)
@@ -208,13 +290,15 @@ async def run_embed_and_match(post_id: int) -> None:
             .first()
         )
         if emb_row:
-            emb_row.embedding = embed_res["embedding"]
+            emb_row.image_embedding = embed_res.get("image_embedding")
+            emb_row.text_embedding = embed_res.get("text_embedding")
             emb_row.model_id = embed_res["model_id"]
             emb_row.dimension = embed_res["dimension"]
         else:
             emb_row = models.PostEmbedding(
                 post_id=post.post_id,
-                embedding=embed_res["embedding"],
+                image_embedding=embed_res.get("image_embedding"),
+                text_embedding=embed_res.get("text_embedding"),
                 model_id=embed_res["model_id"],
                 dimension=embed_res["dimension"],
             )

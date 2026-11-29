@@ -100,12 +100,10 @@ async def create_item(
         raise APIException(400, "INVALID_TYPE", "type은 'lost' 또는 'found'여야 합니다.")
 
     image_url = None
-    ai_status = "skipped"
-
     if image and image.filename:
         image_url = await upload_image(image, request)
-        ai_status = "pending"
 
+    # 이미지가 없어도 텍스트 기반 AI 매칭을 수행하므로 항상 pending으로 시작
     new_post = models.Post(
         type=type,
         title=title,
@@ -118,16 +116,14 @@ async def create_item(
         contact=contact,
         password_hash=hash_password(password),
         status="active",
-        ai_status=ai_status,
+        ai_status="pending",
     )
 
     db.add(new_post)
     db.commit()
     db.refresh(new_post)
 
-    # 이미지가 있는 경우 백그라운드에서 임베딩 및 매칭 실행
-    if ai_status == "pending":
-        background_tasks.add_task(run_embed_and_match, new_post.post_id)
+    background_tasks.add_task(run_embed_and_match, new_post.post_id)
 
     return {
         "post_id": new_post.post_id,
@@ -245,15 +241,18 @@ async def update_item(
     if not verify_password(password, post.password_hash):
         raise APIException(401, "INVALID_PASSWORD", "비밀번호가 일치하지 않습니다.")
 
+    text_changed = False
     metadata_changed = False
-    if title is not None:
+
+    if title is not None and title != post.title:
         post.title = title
+        text_changed = True
     if category is not None and category != post.category:
         post.category = category
-        metadata_changed = True
+        text_changed = True
     if color is not None and color != post.color:
         post.color = color
-        metadata_changed = True
+        text_changed = True
     if location is not None and location != post.location:
         post.location = location
         metadata_changed = True
@@ -262,20 +261,20 @@ async def update_item(
         if new_date != post.date:
             post.date = new_date
             metadata_changed = True
-    if description is not None:
+    if description is not None and description != post.description:
         post.description = description
+        text_changed = True
     if contact is not None:
         post.contact = contact
-
 
     old_image_url = post.image_url
     image_changed = False
 
     if image and image.filename:
         post.image_url = await upload_image(image, request)
-        post.ai_status = "pending"
         image_changed = True
-    elif metadata_changed and post.image_url:
+
+    if image_changed or text_changed or metadata_changed:
         post.ai_status = "pending"
 
     db.commit()
@@ -284,12 +283,20 @@ async def update_item(
     if image_changed and old_image_url and old_image_url != post.image_url:
         await delete_image(old_image_url)
 
-
-    # 이미지가 바뀌었으면 재임베딩+재매칭, 메타데이터만 바뀌었으면 재매칭만 실행
-    if image_changed:
+    # 이미지나 텍스트(제목/카테고리/색상/설명)가 바뀌었으면 재임베딩+재매칭, 장소/날짜만 바뀌었으면 재매칭만 실행
+    if image_changed or text_changed:
         background_tasks.add_task(run_embed_and_match, post.post_id)
-    elif metadata_changed and post.image_url:
-        background_tasks.add_task(run_rematch_only, post.post_id)
+    elif metadata_changed:
+        has_embedding = (
+            db.query(models.PostEmbedding)
+            .filter(models.PostEmbedding.post_id == post.post_id)
+            .first()
+            is not None
+        )
+        if has_embedding:
+            background_tasks.add_task(run_rematch_only, post.post_id)
+        else:
+            background_tasks.add_task(run_embed_and_match, post.post_id)
 
     return {
         "post_id": post.post_id,
