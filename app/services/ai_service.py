@@ -4,7 +4,7 @@ from datetime import date
 import math
 import os
 import random
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 import httpx
 from sqlalchemy.orm import Session
@@ -50,7 +50,9 @@ def _mock_embed(
     # 이미지가 있을 때만 image_embedding 생성, 텍스트는 항상 text_embedding 생성
     image_embedding = _make_mock_vector(image_url) if image_url else None
     combined_text = " ".join(v for v in text_fields.values() if v).strip()
-    text_embedding = _make_mock_vector(f"text:{combined_text}") if combined_text else None
+    text_embedding = (
+        _make_mock_vector(f"text:{combined_text}") if combined_text else None
+    )
 
     return {
         "image_embedding": image_embedding,
@@ -202,6 +204,71 @@ async def _request_matching(
         return data.get("matches", [])
 
 
+def _recalculate_ranks(
+    db: Session, query_post_ids: Set[int], top_k: int = 5
+) -> None:
+    """대상 게시물들의 매칭 목록을 final_score 기준으로 재정렬하고 TOP K만 유지"""
+    for q_id in query_post_ids:
+        rows = (
+            db.query(models.MatchResult)
+            .filter(models.MatchResult.query_post_id == q_id)
+            .order_by(
+                models.MatchResult.final_score.desc(),
+                models.MatchResult.created_at.desc(),
+            )
+            .all()
+        )
+        for idx, row in enumerate(rows, start=1):
+            if idx <= top_k:
+                row.rank = idx
+            else:
+                db.delete(row)
+
+
+def _sync_reverse_matches(
+    db: Session, source_post_id: int, matches: List[Dict[str, Any]], top_k: int = 5
+) -> None:
+    """양방향 매칭: 새/수정 게시물과 매칭된 기존 게시물들의 추천 목록에도 현재 게시물을 반영"""
+    # 1. 기존에 다른 게시물의 추천 목록에 들어가 있던 현재 게시물 기록 조회 및 제거
+    existing_reverse_rows = (
+        db.query(models.MatchResult)
+        .filter(models.MatchResult.matched_post_id == source_post_id)
+        .all()
+    )
+    affected_query_ids: Set[int] = {
+        row.query_post_id for row in existing_reverse_rows
+    }
+
+    if existing_reverse_rows:
+        db.query(models.MatchResult).filter(
+            models.MatchResult.matched_post_id == source_post_id
+        ).delete()
+        db.flush()
+
+    # 2. 이번 매칭 결과의 각 후보 게시물 추천 목록에 현재 게시물을 역방향으로 추가
+    for m in matches:
+        target_query_id = m["post_id"]
+        affected_query_ids.add(target_query_id)
+        db.add(
+            models.MatchResult(
+                query_post_id=target_query_id,
+                matched_post_id=source_post_id,
+                image_similarity=m.get("image_similarity"),
+                text_image_similarity=m.get("text_image_similarity"),
+                category_score=m.get("category_score"),
+                location_score=m.get("location_score"),
+                time_score=m.get("time_score"),
+                final_score=m["final_score"],
+                rank=0,  # 바로 아래 _recalculate_ranks에서 최종 순위 부여
+            )
+        )
+
+    db.flush()
+
+    # 3. 영향을 받은 모든 기존 게시물의 추천 목록 순위 재정렬 및 TOP 5 유지
+    _recalculate_ranks(db, affected_query_ids, top_k=top_k)
+
+
 async def _execute_matching(
     db: Session, post: models.Post, emb_row: models.PostEmbedding
 ) -> None:
@@ -254,7 +321,7 @@ async def _execute_matching(
 
     matches = await _request_matching(query_payload, candidates_payload, top_k=5)
 
-    # 기존 매칭 결과 초기화 후 최신 TOP 5 저장
+    # 1) 현재 게시물의 기존 매칭 결과 초기화 후 최신 TOP 5 저장
     db.query(models.MatchResult).filter(
         models.MatchResult.query_post_id == post.post_id
     ).delete()
@@ -273,6 +340,11 @@ async def _execute_matching(
                 rank=m["rank"],
             )
         )
+
+    db.flush()
+
+    # 2) 양방향 매칭: 매칭된 기존 게시물들의 추천 목록에도 현재 게시물 반영
+    _sync_reverse_matches(db, post.post_id, matches, top_k=5)
 
 
 async def run_embed_and_match(post_id: int) -> None:
@@ -351,9 +423,20 @@ async def run_rematch_only(post_id: int) -> None:
 def remove_returned_from_matches(post_id: int) -> None:
     db = SessionLocal()
     try:
-        db.query(models.MatchResult).filter(
-            models.MatchResult.matched_post_id == post_id
-        ).delete()
+        affected_rows = (
+            db.query(models.MatchResult)
+            .filter(models.MatchResult.matched_post_id == post_id)
+            .all()
+        )
+        affected_query_ids: Set[int] = {row.query_post_id for row in affected_rows}
+
+        if affected_rows:
+            db.query(models.MatchResult).filter(
+                models.MatchResult.matched_post_id == post_id
+            ).delete()
+            db.flush()
+            _recalculate_ranks(db, affected_query_ids, top_k=5)
+
         db.commit()
     finally:
         db.close()
