@@ -1,5 +1,6 @@
 import os
 import uuid
+from typing import Optional
 
 import httpx
 from fastapi import Request, UploadFile
@@ -70,3 +71,29 @@ async def upload_image(image: UploadFile, request: Request) -> str:
 
     base_url = str(request.base_url).rstrip("/")
     return f"{base_url}/uploads/{filename}"
+
+
+async def delete_image(image_url: Optional[str]) -> None:
+    # 1. 지울 이미지 주소가 없으면 바로 종료
+    if not image_url:
+        return
+
+    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    supabase_key = os.getenv("SUPABASE_KEY", "")
+    supabase_bucket = os.getenv("SUPABASE_BUCKET", "item-images")
+
+    public_prefix = f"/storage/v1/object/public/{supabase_bucket}/"
+
+    # 2. Supabase Storage 주소에서 파일 이름만 뽑아내어 삭제 요청
+    if supabase_url and supabase_key and public_prefix in image_url:
+        filename = image_url.split(public_prefix, 1)[1].split("?")[0]
+        delete_url = f"{supabase_url}/storage/v1/object/{supabase_bucket}/{filename}"
+        headers = {
+            "Authorization": f"Bearer {supabase_key}",
+            "apikey": supabase_key,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                await client.delete(delete_url, headers=headers)
+        except Exception as e:
+            print(f"[Supabase Storage Delete Error] {e}")

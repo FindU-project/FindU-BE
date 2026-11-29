@@ -16,7 +16,7 @@ from app.services.ai_service import (
     run_embed_and_match,
     run_rematch_only,
 )
-from app.services.storage_service import upload_image
+from app.services.storage_service import delete_image, upload_image
 
 router = APIRouter(prefix="/api/items", tags=["Items"])
 
@@ -267,7 +267,10 @@ async def update_item(
     if contact is not None:
         post.contact = contact
 
+
+    old_image_url = post.image_url
     image_changed = False
+
     if image and image.filename:
         post.image_url = await upload_image(image, request)
         post.ai_status = "pending"
@@ -276,6 +279,11 @@ async def update_item(
         post.ai_status = "pending"
 
     db.commit()
+
+    # 새 사진으로 교체 완료 시 기존 클라우드 사진 삭제
+    if image_changed and old_image_url and old_image_url != post.image_url:
+        await delete_image(old_image_url)
+
 
     # 이미지가 바뀌었으면 재임베딩+재매칭, 메타데이터만 바뀌었으면 재매칭만 실행
     if image_changed:
@@ -291,7 +299,7 @@ async def update_item(
 
 # 7. 게시물 삭제 (DELETE /api/items/{post_id})
 @router.delete("/{post_id}", response_model=schemas.PostMessageResponse)
-def delete_item(
+async def delete_item(
     post_id: int,
     body: schemas.DeletePostRequest,
     db: Session = Depends(get_db),
@@ -301,8 +309,13 @@ def delete_item(
     if not verify_password(body.password, post.password_hash):
         raise APIException(401, "INVALID_PASSWORD", "비밀번호가 일치하지 않습니다.")
 
+    image_url = post.image_url
     db.delete(post)
     db.commit()
+
+    # DB 삭제 완료 후 클라우드 사진도 함께 삭제
+    if image_url:
+        await delete_image(image_url)
 
     return {
         "post_id": post_id,
