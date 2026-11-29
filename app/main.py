@@ -2,24 +2,33 @@ import os
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import models
 from app.database import engine, get_db
 from app.exceptions import APIException, api_exception_handler
+from app.limiter import limiter, rate_limit_exceeded_handler
 from app.routers import items
 from app.services.ai_service import check_ai_health
 
 models.Base.metadata.create_all(bind=engine)
 
+is_prod = os.getenv("ENV", "development").lower() == "production"
+
 app = FastAPI(
     title="FindU API",
     description="AI 기반 캠퍼스 분실물 매칭 플랫폼 백엔드 API",
     version="0.1.0",
+    docs_url=None if is_prod else "/docs",
+    redoc_url=None if is_prod else "/redoc",
+    openapi_url=None if is_prod else "/openapi.json",
 )
 
-# 환경변수 CORS_ORIGINS가 있으면 쉼표로 구분해 적용, 없으면 전체(*) 허용
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
 raw_origins = os.getenv("CORS_ORIGINS", "*").strip()
 allow_origins = (
     ["*"]
@@ -35,14 +44,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 공통 에러 포맷 핸들러 등록
 app.add_exception_handler(APIException, api_exception_handler)
 
-# 업로드된 이미지 정적 파일 서빙 (/uploads/파일명)
 os.makedirs("uploads", exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
-# 게시물 API 라우터 연결
 app.include_router(items.router)
 
 

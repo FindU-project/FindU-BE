@@ -1,5 +1,3 @@
-# 게시물 API 라우터 작성 - 8개 엔드포인트 (기본 7개 + AI 재시도 1개)
-
 from datetime import date
 import os
 from typing import Optional
@@ -11,6 +9,7 @@ from sqlalchemy.orm import Session
 from app import models, schemas
 from app.database import get_db
 from app.exceptions import APIException
+from app.limiter import limiter
 from app.security import hash_password, verify_password
 from app.services.ai_service import (
     remove_returned_from_matches,
@@ -31,6 +30,17 @@ def get_post_or_404(db: Session, post_id: int) -> models.Post:
     if not post:
         raise APIException(404, "POST_NOT_FOUND", "해당 게시물을 찾을 수 없습니다.")
     return post
+
+
+def validate_password_length(password: str) -> None:
+    if not password or not password.strip():
+        raise APIException(400, "PASSWORD_REQUIRED", "비밀번호를 입력해 주세요.")
+    if len(password.encode("utf-8")) > 64:
+        raise APIException(
+            400,
+            "PASSWORD_TOO_LONG",
+            "비밀번호는 최대 64바이트(영문 64자/한글 21자) 이하로 입력해 주세요.",
+        )
 
 
 async def validate_image_file(image: UploadFile) -> None:
@@ -107,6 +117,7 @@ def get_item_detail(post_id: int, db: Session = Depends(get_db)):
 
 # 3. 게시물 등록 (POST /api/items)
 @router.post("", response_model=schemas.PostCreateResponse)
+@limiter.limit("30/minute")
 async def create_item(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -124,6 +135,8 @@ async def create_item(
 ):
     if type not in ("lost", "found"):
         raise APIException(400, "INVALID_TYPE", "type은 'lost' 또는 'found'여야 합니다.")
+
+    validate_password_length(password)
 
     image_url = None
     if image and image.filename:
@@ -199,8 +212,10 @@ def get_item_matches(post_id: int, db: Session = Depends(get_db)):
 
 # 5. 반환 상태 변경 (PATCH /api/items/{post_id}/status)
 @router.patch("/{post_id}/status", response_model=schemas.StatusUpdateResponse)
+@limiter.limit("30/minute")
 def update_item_status(
     post_id: int,
+    request: Request,
     body: schemas.StatusUpdateRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -210,6 +225,7 @@ def update_item_status(
             400, "INVALID_STATUS", "status는 'active' 또는 'returned'여야 합니다."
         )
 
+    validate_password_length(body.password)
     post = get_post_or_404(db, post_id)
 
     if not verify_password(body.password, post.password_hash):
@@ -231,6 +247,7 @@ def update_item_status(
 
 # 6. 게시물 수정 (PATCH /api/items/{post_id})
 @router.patch("/{post_id}", response_model=schemas.PostMessageResponse)
+@limiter.limit("30/minute")
 async def update_item(
     post_id: int,
     request: Request,
@@ -258,9 +275,7 @@ async def update_item(
         description = data.get("description")
         contact = data.get("contact")
 
-    if not password:
-        raise APIException(400, "PASSWORD_REQUIRED", "비밀번호를 입력해 주세요.")
-
+    validate_password_length(password or "")
     post = get_post_or_404(db, post_id)
 
     if not verify_password(password, post.password_hash):
@@ -330,11 +345,14 @@ async def update_item(
 
 # 7. 게시물 삭제 (DELETE /api/items/{post_id})
 @router.delete("/{post_id}", response_model=schemas.PostMessageResponse)
+@limiter.limit("30/minute")
 async def delete_item(
     post_id: int,
+    request: Request,
     body: schemas.DeletePostRequest,
     db: Session = Depends(get_db),
 ):
+    validate_password_length(body.password)
     post = get_post_or_404(db, post_id)
 
     if not verify_password(body.password, post.password_hash):
@@ -355,8 +373,10 @@ async def delete_item(
 
 # 8. AI 임베딩 및 매칭 재시도 (POST /api/items/{post_id}/ai/retry)
 @router.post("/{post_id}/ai/retry", response_model=schemas.PostCreateResponse)
+@limiter.limit("30/minute")
 def retry_item_ai(
     post_id: int,
+    request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
