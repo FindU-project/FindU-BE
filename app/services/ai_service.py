@@ -82,16 +82,30 @@ def _mock_match(
     return results
 
 
-async def _request_embedding(file_path: str) -> Dict[str, Any]:
+async def _request_embedding(image_url: str) -> Dict[str, Any]:
     if AI_MOCK_MODE:
-        return _mock_embed(file_path)
+        return _mock_embed(image_url)
+
+    # 로컬 경로면 디스크에서 읽고, 클라우드 URL이면 다운로드해서 AI 서버로 전달
+    if "/uploads/" in image_url or not image_url.startswith(("http://", "https://")):
+        local_path = _extract_local_image_path(image_url)
+        filename = os.path.basename(local_path)
+        with open(local_path, "rb") as f:
+            image_bytes = f.read()
+        content_type = "image/jpeg"
+    else:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            img_resp = await client.get(image_url)
+            img_resp.raise_for_status()
+            image_bytes = img_resp.content
+            content_type = img_resp.headers.get("content-type", "image/jpeg")
+        filename = image_url.split("/")[-1].split("?")[0] or "image.jpg"
 
     async with httpx.AsyncClient(timeout=15.0) as client:
-        with open(file_path, "rb") as f:
-            files = {"image": (os.path.basename(file_path), f, "image/jpeg")}
-            resp = await client.post(f"{AI_SERVER_URL}/ai/embed", files=files)
-            resp.raise_for_status()
-            return resp.json()
+        files = {"image": (filename, image_bytes, content_type)}
+        resp = await client.post(f"{AI_SERVER_URL}/ai/embed", files=files)
+        resp.raise_for_status()
+        return resp.json()
 
 
 async def _request_matching(
@@ -186,8 +200,7 @@ async def run_embed_and_match(post_id: int) -> None:
         if not post or not post.image_url:
             return
 
-        local_path = _extract_local_image_path(post.image_url)
-        embed_res = await _request_embedding(local_path)
+        embed_res = await _request_embedding(post.image_url)
 
         emb_row = (
             db.query(models.PostEmbedding)

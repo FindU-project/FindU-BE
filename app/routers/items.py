@@ -1,7 +1,5 @@
 # 게시물 API 라우터 작성 - 7개 엔드포인트
 
-import os
-import uuid
 from datetime import date
 from typing import Optional
 
@@ -18,40 +16,9 @@ from app.services.ai_service import (
     run_embed_and_match,
     run_rematch_only,
 )
+from app.services.storage_service import delete_image, upload_image
 
 router = APIRouter(prefix="/api/items", tags=["Items"])
-
-UPLOAD_DIR = "uploads"
-ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
-
-
-async def save_uploaded_image(image: UploadFile, request: Request) -> str:
-    ext = os.path.splitext(image.filename or "")[1].lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise APIException(
-            400,
-            "INVALID_FILE_TYPE",
-            "jpg, jpeg, png, webp 형식의 이미지만 업로드할 수 있습니다.",
-        )
-
-    content = await image.read()
-    if len(content) > MAX_FILE_SIZE:
-        raise APIException(
-            400,
-            "FILE_TOO_LARGE",
-            "이미지 크기는 최대 10MB까지 업로드할 수 있습니다.",
-        )
-
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
-    filename = f"{uuid.uuid4().hex}{ext}"
-    file_path = os.path.join(UPLOAD_DIR, filename)
-
-    with open(file_path, "wb") as f:
-        f.write(content)
-
-    base_url = str(request.base_url).rstrip("/")
-    return f"{base_url}/uploads/{filename}"
 
 
 def get_post_or_404(db: Session, post_id: int) -> models.Post:
@@ -136,7 +103,7 @@ async def create_item(
     ai_status = "skipped"
 
     if image and image.filename:
-        image_url = await save_uploaded_image(image, request)
+        image_url = await upload_image(image, request)
         ai_status = "pending"
 
     new_post = models.Post(
@@ -300,15 +267,23 @@ async def update_item(
     if contact is not None:
         post.contact = contact
 
+
+    old_image_url = post.image_url
     image_changed = False
+
     if image and image.filename:
-        post.image_url = await save_uploaded_image(image, request)
+        post.image_url = await upload_image(image, request)
         post.ai_status = "pending"
         image_changed = True
     elif metadata_changed and post.image_url:
         post.ai_status = "pending"
 
     db.commit()
+
+    # 새 사진으로 교체 완료 시 기존 클라우드 사진 삭제
+    if image_changed and old_image_url and old_image_url != post.image_url:
+        await delete_image(old_image_url)
+
 
     # 이미지가 바뀌었으면 재임베딩+재매칭, 메타데이터만 바뀌었으면 재매칭만 실행
     if image_changed:
@@ -324,7 +299,7 @@ async def update_item(
 
 # 7. 게시물 삭제 (DELETE /api/items/{post_id})
 @router.delete("/{post_id}", response_model=schemas.PostMessageResponse)
-def delete_item(
+async def delete_item(
     post_id: int,
     body: schemas.DeletePostRequest,
     db: Session = Depends(get_db),
@@ -334,8 +309,13 @@ def delete_item(
     if not verify_password(body.password, post.password_hash):
         raise APIException(401, "INVALID_PASSWORD", "비밀번호가 일치하지 않습니다.")
 
+    image_url = post.image_url
     db.delete(post)
     db.commit()
+
+    # DB 삭제 완료 후 클라우드 사진도 함께 삭제
+    if image_url:
+        await delete_image(image_url)
 
     return {
         "post_id": post_id,
