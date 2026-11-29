@@ -1,6 +1,7 @@
-# 게시물 API 라우터 작성 - 7개 엔드포인트
+# 게시물 API 라우터 작성 - 8개 엔드포인트 (기본 7개 + AI 재시도 1개)
 
 from datetime import date
+import os
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, UploadFile
@@ -20,12 +21,37 @@ from app.services.storage_service import delete_image, upload_image
 
 router = APIRouter(prefix="/api/items", tags=["Items"])
 
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10MB
+
 
 def get_post_or_404(db: Session, post_id: int) -> models.Post:
     post = db.query(models.Post).filter(models.Post.post_id == post_id).first()
     if not post:
         raise APIException(404, "POST_NOT_FOUND", "해당 게시물을 찾을 수 없습니다.")
     return post
+
+
+async def validate_image_file(image: UploadFile) -> None:
+    ext = os.path.splitext(image.filename or "")[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS or (
+        image.content_type and image.content_type not in ALLOWED_IMAGE_TYPES
+    ):
+        raise APIException(
+            400,
+            "INVALID_IMAGE_FORMAT",
+            "지원하지 않는 이미지 형식입니다. (jpg, png, webp만 가능)",
+        )
+
+    contents = await image.read()
+    if len(contents) > MAX_IMAGE_SIZE_BYTES:
+        raise APIException(
+            400,
+            "IMAGE_TOO_LARGE",
+            "이미지 파일 크기는 최대 10MB를 초과할 수 없습니다.",
+        )
+    await image.seek(0)
 
 
 # 1. 게시물 목록 조회 (GET /api/items)
@@ -101,9 +127,9 @@ async def create_item(
 
     image_url = None
     if image and image.filename:
+        await validate_image_file(image)
         image_url = await upload_image(image, request)
 
-    # 이미지가 없어도 텍스트 기반 AI 매칭을 수행하므로 항상 pending으로 시작
     new_post = models.Post(
         type=type,
         title=title,
@@ -193,7 +219,6 @@ def update_item_status(
     db.commit()
     db.refresh(post)
 
-    # 반환 완료된 게시물은 기존 매칭 추천 결과에서 제거
     if body.status == "returned":
         background_tasks.add_task(remove_returned_from_matches, post.post_id)
 
@@ -271,6 +296,7 @@ async def update_item(
     image_changed = False
 
     if image and image.filename:
+        await validate_image_file(image)
         post.image_url = await upload_image(image, request)
         image_changed = True
 
@@ -279,11 +305,9 @@ async def update_item(
 
     db.commit()
 
-    # 새 사진으로 교체 완료 시 기존 클라우드 사진 삭제
     if image_changed and old_image_url and old_image_url != post.image_url:
         await delete_image(old_image_url)
 
-    # 이미지나 텍스트(제목/카테고리/색상/설명)가 바뀌었으면 재임베딩+재매칭, 장소/날짜만 바뀌었으면 재매칭만 실행
     if image_changed or text_changed:
         background_tasks.add_task(run_embed_and_match, post.post_id)
     elif metadata_changed:
@@ -320,11 +344,31 @@ async def delete_item(
     db.delete(post)
     db.commit()
 
-    # DB 삭제 완료 후 클라우드 사진도 함께 삭제
     if image_url:
         await delete_image(image_url)
 
     return {
         "post_id": post_id,
         "message": "게시물이 삭제되었습니다.",
+    }
+
+
+# 8. AI 임베딩 및 매칭 재시도 (POST /api/items/{post_id}/ai/retry)
+@router.post("/{post_id}/ai/retry", response_model=schemas.PostCreateResponse)
+def retry_item_ai(
+    post_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    post = get_post_or_404(db, post_id)
+    post.ai_status = "pending"
+    db.commit()
+    db.refresh(post)
+
+    background_tasks.add_task(run_embed_and_match, post.post_id)
+
+    return {
+        "post_id": post.post_id,
+        "ai_status": post.ai_status,
+        "message": "AI 임베딩 및 매칭을 재시도합니다.",
     }

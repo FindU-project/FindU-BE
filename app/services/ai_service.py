@@ -14,6 +14,7 @@ from app.database import SessionLocal
 
 AI_SERVER_URL = os.getenv("AI_SERVER_URL", "http://localhost:8001").rstrip("/")
 AI_MOCK_MODE = os.getenv("AI_MOCK_MODE", "true").lower() == "true"
+AI_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
 
 
 def _extract_local_image_path(image_url: str) -> str:
@@ -166,7 +167,7 @@ async def _request_embedding(post: models.Post) -> Dict[str, Any]:
                 image_bytes = f.read()
             content_type = "image/jpeg"
         else:
-            async with httpx.AsyncClient(timeout=15.0) as client:
+            async with httpx.AsyncClient(timeout=AI_TIMEOUT) as client:
                 img_resp = await client.get(post.image_url)
                 img_resp.raise_for_status()
                 image_bytes = img_resp.content
@@ -175,7 +176,7 @@ async def _request_embedding(post: models.Post) -> Dict[str, Any]:
 
         files = {"image": (filename, image_bytes, content_type)}
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=AI_TIMEOUT) as client:
         resp = await client.post(
             f"{AI_SERVER_URL}/ai/embed", data=form_data, files=files
         )
@@ -197,7 +198,7 @@ async def _request_matching(
         "candidates": candidates,
         "top_k": top_k,
     }
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    async with httpx.AsyncClient(timeout=AI_TIMEOUT) as client:
         resp = await client.post(f"{AI_SERVER_URL}/ai/match", json=payload)
         resp.raise_for_status()
         data = resp.json()
@@ -440,3 +441,24 @@ def remove_returned_from_matches(post_id: int) -> None:
         db.commit()
     finally:
         db.close()
+
+
+async def check_ai_health() -> Dict[str, Any]:
+    if AI_MOCK_MODE:
+        return {"status": "mock", "url": AI_SERVER_URL}
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(f"{AI_SERVER_URL}/ai/health")
+            resp.raise_for_status()
+            return {
+                "status": "ok",
+                "url": AI_SERVER_URL,
+                "detail": resp.json(),
+            }
+    except Exception as e:
+        return {
+            "status": "unreachable",
+            "url": AI_SERVER_URL,
+            "error": str(e),
+        }
