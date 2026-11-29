@@ -5,7 +5,7 @@ import uuid
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,11 @@ from app import models, schemas
 from app.database import get_db
 from app.exceptions import APIException
 from app.security import hash_password, verify_password
+from app.services.ai_service import (
+    remove_returned_from_matches,
+    run_embed_and_match,
+    run_rematch_only,
+)
 
 router = APIRouter(prefix="/api/items", tags=["Items"])
 
@@ -111,6 +116,7 @@ def get_item_detail(post_id: int, db: Session = Depends(get_db)):
 @router.post("", response_model=schemas.PostCreateResponse)
 async def create_item(
     request: Request,
+    background_tasks: BackgroundTasks,
     type: str = Form(...),
     title: str = Form(...),
     category: str = Form(...),
@@ -152,6 +158,10 @@ async def create_item(
     db.commit()
     db.refresh(new_post)
 
+    # 이미지가 있는 경우 백그라운드에서 임베딩 및 매칭 실행
+    if ai_status == "pending":
+        background_tasks.add_task(run_embed_and_match, new_post.post_id)
+
     return {
         "post_id": new_post.post_id,
         "ai_status": new_post.ai_status,
@@ -167,7 +177,10 @@ def get_item_matches(post_id: int, db: Session = Depends(get_db)):
     rows = (
         db.query(models.MatchResult, models.Post)
         .join(models.Post, models.MatchResult.matched_post_id == models.Post.post_id)
-        .filter(models.MatchResult.query_post_id == post_id)
+        .filter(
+            models.MatchResult.query_post_id == post_id,
+            models.Post.status == "active",
+        )
         .order_by(models.MatchResult.rank.asc())
         .all()
     )
@@ -200,6 +213,7 @@ def get_item_matches(post_id: int, db: Session = Depends(get_db)):
 def update_item_status(
     post_id: int,
     body: schemas.StatusUpdateRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     if body.status not in ("active", "returned"):
@@ -216,6 +230,10 @@ def update_item_status(
     db.commit()
     db.refresh(post)
 
+    # 반환 완료된 게시물은 기존 매칭 추천 결과에서 제거
+    if body.status == "returned":
+        background_tasks.add_task(remove_returned_from_matches, post.post_id)
+
     return {
         "post_id": post.post_id,
         "status": post.status,
@@ -223,11 +241,12 @@ def update_item_status(
     }
 
 
-# 6. 게시물 수정 (PATCH /api/items/{post_id} - JSON / multipart 모두 지원)
+# 6. 게시물 수정 (PATCH /api/items/{post_id})
 @router.patch("/{post_id}", response_model=schemas.PostMessageResponse)
 async def update_item(
     post_id: int,
     request: Request,
+    background_tasks: BackgroundTasks,
     password: Optional[str] = Form(None),
     title: Optional[str] = Form(None),
     category: Optional[str] = Form(None),
@@ -259,26 +278,43 @@ async def update_item(
     if not verify_password(password, post.password_hash):
         raise APIException(401, "INVALID_PASSWORD", "비밀번호가 일치하지 않습니다.")
 
+    metadata_changed = False
     if title is not None:
         post.title = title
-    if category is not None:
+    if category is not None and category != post.category:
         post.category = category
-    if color is not None:
+        metadata_changed = True
+    if color is not None and color != post.color:
         post.color = color
-    if location is not None:
+        metadata_changed = True
+    if location is not None and location != post.location:
         post.location = location
+        metadata_changed = True
     if date_str is not None:
-        post.date = date.fromisoformat(date_str)
+        new_date = date.fromisoformat(date_str)
+        if new_date != post.date:
+            post.date = new_date
+            metadata_changed = True
     if description is not None:
         post.description = description
     if contact is not None:
         post.contact = contact
 
+    image_changed = False
     if image and image.filename:
         post.image_url = await save_uploaded_image(image, request)
         post.ai_status = "pending"
+        image_changed = True
+    elif metadata_changed and post.image_url:
+        post.ai_status = "pending"
 
     db.commit()
+
+    # 이미지가 바뀌었으면 재임베딩+재매칭, 메타데이터만 바뀌었으면 재매칭만 실행
+    if image_changed:
+        background_tasks.add_task(run_embed_and_match, post.post_id)
+    elif metadata_changed and post.image_url:
+        background_tasks.add_task(run_rematch_only, post.post_id)
 
     return {
         "post_id": post.post_id,
