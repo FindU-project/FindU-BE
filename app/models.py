@@ -8,6 +8,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    Time,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -23,8 +24,11 @@ class Post(Base):
     title = Column(String(100), nullable=False)
     category = Column(String(50), nullable=False)
     color = Column(String(30), nullable=True)
+    campus = Column(String(50), nullable=False)
+    building = Column(String(100), nullable=False)
     location = Column(String(100), nullable=False)
     date = Column(Date, nullable=False)
+    event_time = Column(Time, nullable=True)
     description = Column(Text, nullable=True)
     image_url = Column(String(500), nullable=True)
     contact = Column(String(255), nullable=True)

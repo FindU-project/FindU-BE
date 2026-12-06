@@ -1,8 +1,8 @@
 # 입출력 스키마 작성
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class PostListItem(BaseModel):
@@ -13,11 +13,21 @@ class PostListItem(BaseModel):
     title: str
     category: str
     color: Optional[str] = None
+    campus: str
+    building: str
     location: str
     date: date
+    event_time: Optional[str] = None
     image_url: Optional[str] = None
     status: str
     created_at: datetime
+
+    @field_validator("event_time", mode="before")
+    @classmethod
+    def format_event_time(cls, v):
+        if isinstance(v, time):
+            return v.strftime("%H:%M")
+        return v
 
 
 class PostListResponse(BaseModel):
@@ -35,14 +45,24 @@ class PostDetailResponse(BaseModel):
     title: str
     category: str
     color: Optional[str] = None
+    campus: str
+    building: str
     location: str
     date: date
+    event_time: Optional[str] = None
     description: Optional[str] = None
     image_url: Optional[str] = None
     contact: Optional[str] = None
     status: str
     ai_status: str
     created_at: datetime
+
+    @field_validator("event_time", mode="before")
+    @classmethod
+    def format_event_time(cls, v):
+        if isinstance(v, time):
+            return v.strftime("%H:%M")
+        return v
 
 
 class PostCreateResponse(BaseModel):
@@ -78,10 +98,20 @@ class MatchItemResponse(BaseModel):
     type: str
     title: str
     category: str
+    campus: str
+    building: str
     location: str
     date: date
+    event_time: Optional[str] = None
     image_url: Optional[str] = None
     status: str
+
+    @field_validator("event_time", mode="before")
+    @classmethod
+    def format_event_time(cls, v):
+        if isinstance(v, time):
+            return v.strftime("%H:%M")
+        return v
 
 
 class MatchListResponse(BaseModel):

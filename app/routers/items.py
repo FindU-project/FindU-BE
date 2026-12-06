@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, time
 import os
 from typing import Optional
 
@@ -43,6 +43,30 @@ def validate_password_length(password: str) -> None:
         )
 
 
+def validate_non_empty_location(value: str, field_label: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise APIException(
+            400,
+            "LOCATION_REQUIRED",
+            f"{field_label}을(를) 입력해 주세요.",
+        )
+    return cleaned
+
+
+def parse_event_time(value: Optional[str]) -> Optional[time]:
+    if value is None or not value.strip():
+        return None
+    try:
+        return datetime.strptime(value.strip(), "%H:%M").time()
+    except ValueError:
+        raise APIException(
+            400,
+            "INVALID_TIME_FORMAT",
+            "시간은 'HH:MM' 형식(예: 14:30)으로 입력해 주세요.",
+        )
+
+
 async def validate_image_file(image: UploadFile) -> None:
     ext = os.path.splitext(image.filename or "")[1].lower()
     if ext not in ALLOWED_IMAGE_EXTENSIONS or (
@@ -69,6 +93,8 @@ async def validate_image_file(image: UploadFile) -> None:
 def get_items(
     type: Optional[str] = Query(None, description="lost 또는 found"),
     category: Optional[str] = Query(None, description="카테고리 필터"),
+    campus: Optional[str] = Query(None, description="캠퍼스 필터"),
+    building: Optional[str] = Query(None, description="건물 필터"),
     status: Optional[str] = Query(None, description="active 또는 returned"),
     keyword: Optional[str] = Query(None, description="제목/설명/장소 검색어"),
     page: int = Query(1, ge=1),
@@ -81,6 +107,10 @@ def get_items(
         query = query.filter(models.Post.type == type)
     if category:
         query = query.filter(models.Post.category == category)
+    if campus:
+        query = query.filter(models.Post.campus == campus)
+    if building:
+        query = query.filter(models.Post.building == building)
     if status:
         query = query.filter(models.Post.status == status)
     if keyword:
@@ -89,6 +119,8 @@ def get_items(
             or_(
                 models.Post.title.ilike(pattern),
                 models.Post.description.ilike(pattern),
+                models.Post.campus.ilike(pattern),
+                models.Post.building.ilike(pattern),
                 models.Post.location.ilike(pattern),
             )
         )
@@ -124,10 +156,13 @@ async def create_item(
     type: str = Form(...),
     title: str = Form(...),
     category: str = Form(...),
+    campus: str = Form(...),
+    building: str = Form(...),
     location: str = Form(...),
     date: date = Form(...),
     password: str = Form(...),
     color: Optional[str] = Form(None),
+    event_time: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
     contact: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
@@ -137,6 +172,11 @@ async def create_item(
         raise APIException(400, "INVALID_TYPE", "type은 'lost' 또는 'found'여야 합니다.")
 
     validate_password_length(password)
+
+    cleaned_campus = validate_non_empty_location(campus, "캠퍼스")
+    cleaned_building = validate_non_empty_location(building, "건물")
+    cleaned_location = validate_non_empty_location(location, "세부 장소")
+    parsed_event_time = parse_event_time(event_time)
 
     image_url = None
     if image and image.filename:
@@ -148,8 +188,11 @@ async def create_item(
         title=title,
         category=category,
         color=color,
-        location=location,
+        campus=cleaned_campus,
+        building=cleaned_building,
+        location=cleaned_location,
         date=date,
+        event_time=parsed_event_time,
         description=description,
         image_url=image_url,
         contact=contact,
@@ -195,8 +238,11 @@ def get_item_matches(post_id: int, db: Session = Depends(get_db)):
             "type": matched_post.type,
             "title": matched_post.title,
             "category": matched_post.category,
+            "campus": matched_post.campus,
+            "building": matched_post.building,
             "location": matched_post.location,
             "date": matched_post.date,
+            "event_time": matched_post.event_time,
             "image_url": matched_post.image_url,
             "status": matched_post.status,
         }
@@ -256,8 +302,11 @@ async def update_item(
     title: Optional[str] = Form(None),
     category: Optional[str] = Form(None),
     color: Optional[str] = Form(None),
+    campus: Optional[str] = Form(None),
+    building: Optional[str] = Form(None),
     location: Optional[str] = Form(None),
     date_str: Optional[str] = Form(None, alias="date"),
+    event_time_str: Optional[str] = Form(None, alias="event_time"),
     description: Optional[str] = Form(None),
     contact: Optional[str] = Form(None),
     image: Optional[UploadFile] = File(None),
@@ -270,8 +319,11 @@ async def update_item(
         title = data.get("title")
         category = data.get("category")
         color = data.get("color")
+        campus = data.get("campus")
+        building = data.get("building")
         location = data.get("location")
         date_str = data.get("date")
+        event_time_str = data.get("event_time")
         description = data.get("description")
         contact = data.get("contact")
 
@@ -293,13 +345,35 @@ async def update_item(
     if color is not None and color != post.color:
         post.color = color
         text_changed = True
-    if location is not None and location != post.location:
-        post.location = location
-        metadata_changed = True
+    if campus is not None:
+        cleaned_campus = validate_non_empty_location(campus, "캠퍼스")
+        if cleaned_campus != post.campus:
+            post.campus = cleaned_campus
+            metadata_changed = True
+    if building is not None:
+        cleaned_building = validate_non_empty_location(building, "건물")
+        if cleaned_building != post.building:
+            post.building = cleaned_building
+            metadata_changed = True
+    if location is not None:
+        cleaned_location = validate_non_empty_location(location, "세부 장소")
+        if cleaned_location != post.location:
+            post.location = cleaned_location
+            metadata_changed = True
     if date_str is not None:
-        new_date = date.fromisoformat(date_str)
+        try:
+            new_date = date.fromisoformat(date_str)
+        except ValueError:
+            raise APIException(
+                400, "INVALID_DATE_FORMAT", "날짜는 'YYYY-MM-DD' 형식으로 입력해 주세요."
+            )
         if new_date != post.date:
             post.date = new_date
+            metadata_changed = True
+    if event_time_str is not None:
+        new_event_time = parse_event_time(event_time_str)
+        if new_event_time != post.event_time:
+            post.event_time = new_event_time
             metadata_changed = True
     if description is not None and description != post.description:
         post.description = description
