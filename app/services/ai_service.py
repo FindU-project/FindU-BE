@@ -188,6 +188,30 @@ async def _request_embedding(post: models.Post) -> Dict[str, Any]:
         return resp.json()
 
 
+ALLOWED_MATCH_KEYS = {
+    "post_id",
+    "type",
+    "status",
+    "category",
+    "campus",
+    "building",
+    "location",
+    "date",
+    "event_time",
+    "image_embedding",
+    "text_embedding",
+    "model_id",
+    "dimension",
+}
+
+def _prepare_match_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    cleaned = {k: v for k, v in item.items() if k in ALLOWED_MATCH_KEYS}
+    cleaned.setdefault("status", "active")
+    cleaned.setdefault("model_id", "clip-ko-b32-v1")
+    cleaned.setdefault("dimension", 512)
+    return cleaned
+
+
 async def _request_matching(
     query: Dict[str, Any], candidates: List[Dict[str, Any]], top_k: int = 5
 ) -> List[Dict[str, Any]]:
@@ -198,17 +222,25 @@ async def _request_matching(
         return _mock_match(query, candidates, top_k=top_k)
 
     payload = {
-        "query": query,
-        "candidates": candidates,
-        "top_k": top_k,
+        "query": _prepare_match_item(query),
+        "candidates": [_prepare_match_item(cand) for cand in candidates],
     }
     async with httpx.AsyncClient(timeout=AI_TIMEOUT) as client:
         resp = await client.post(f"{AI_SERVER_URL}/ai/match", json=payload)
+        if resp.status_code >= 400:
+            print("[AI /ai/match Error Detail]", resp.text)
         resp.raise_for_status()
         data = resp.json()
-        return data.get("matches", [])
 
+        normalized_matches = []
+        for match in data.get("matches", []):
+            item = dict(match)
+            if "post_id" not in item and "matched_post_id" in item:
+                item["post_id"] = item["matched_post_id"]
+            normalized_matches.append(item)
 
+        return normalized_matches[:top_k]
+    
 def _recalculate_ranks(
     db: Session, query_post_ids: Set[int], top_k: int = 5
 ) -> None:
@@ -298,6 +330,7 @@ async def _execute_matching(
     query_payload = {
         "post_id": post.post_id,
         "type": post.type,
+        "status": post.status,
         "title": post.title,
         "category": post.category,
         "color": post.color,
@@ -309,12 +342,15 @@ async def _execute_matching(
         "description": post.description,
         "image_embedding": emb_row.image_embedding,
         "text_embedding": emb_row.text_embedding,
+        "model_id": emb_row.model_id,
+        "dimension": emb_row.dimension,
     }
 
     candidates_payload = [
         {
             "post_id": cand_post.post_id,
             "type": cand_post.type,
+            "status": cand_post.status,
             "title": cand_post.title,
             "category": cand_post.category,
             "color": cand_post.color,
@@ -326,6 +362,8 @@ async def _execute_matching(
             "description": cand_post.description,
             "image_embedding": cand_emb.image_embedding,
             "text_embedding": cand_emb.text_embedding,
+            "model_id": cand_emb.model_id,
+            "dimension": cand_emb.dimension,
         }
         for cand_post, cand_emb in candidate_rows
     ]
