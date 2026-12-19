@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
 import os
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, UploadFile
 from sqlalchemy import or_
@@ -94,7 +94,7 @@ def get_items(
     type: Optional[str] = Query(None, description="lost 또는 found"),
     category: Optional[str] = Query(None, description="카테고리 필터"),
     campus: Optional[str] = Query(None, description="캠퍼스 필터"),
-    building: Optional[str] = Query(None, description="건물 필터"),
+    building: Optional[List[str]] = Query(None, description="건물 필터 (복수 선택 가능)"),
     status: Optional[str] = Query(None, description="active 또는 returned"),
     keyword: Optional[str] = Query(None, description="제목/설명/장소 검색어"),
     page: int = Query(1, ge=1),
@@ -110,7 +110,7 @@ def get_items(
     if campus:
         query = query.filter(models.Post.campus == campus)
     if building:
-        query = query.filter(models.Post.building == building)
+        query = query.filter(models.Post.building.in_(building))
     if status:
         query = query.filter(models.Post.status == status)
     if keyword:
