@@ -496,7 +496,7 @@ async def check_ai_health() -> Dict[str, Any]:
         return {"status": "mock", "url": AI_SERVER_URL}
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.get(f"{AI_SERVER_URL}/ai/health")
             resp.raise_for_status()
             return {
