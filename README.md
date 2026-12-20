@@ -87,13 +87,12 @@ flowchart LR
 | `PATCH` | `/api/items/{post_id}` | 게시물 수정 | `multipart/JSON` 지원, 비밀번호 검증, 변경 필드별 AI 분기 |
 | `PATCH` | `/api/items/{post_id}/status` | 반환 상태 변경 (`active`/`returned`) | 비밀번호 검증, `returned` 시 타 게시물 추천 제외 |
 | `DELETE` | `/api/items/{post_id}` | 게시물 삭제 | 비밀번호 검증, DB 연쇄 삭제 및 스토리지 이미지 삭제 |
-| `POST` | `/api/items/{post_id}/ai/retry` | 실패한 AI 분석·매칭 재시도 | `ai_status` 재실행 복구용 |
+| `POST` | `/api/items/{post_id}/ai/retry` | AI 분석·매칭 재시도 | 실패 복구 및 모델 업데이트 시 재임베딩·재매칭 |
 
 ---
 
 ## 6. 프로젝트 구조
 
-```text
 FindU-BE/
 ├── app/
 │   ├── routers/
@@ -115,7 +114,6 @@ FindU-BE/
 ├── Dockerfile                   # python:3.12-slim 기반 컨테이너 빌드
 ├── README.md
 └── requirements.txt
-```
 
 ---
 
@@ -150,7 +148,6 @@ docker run -p 8000:8000 --env-file .env findu-be
 
 ### E2E 자동 검증 실행
 ```bash
+# 백엔드 서버 실행 상태에서 별도 터미널에서 실행
 python test_e2e.py
 ```
-
----
