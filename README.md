@@ -69,7 +69,7 @@ flowchart LR
 
 | 테이블명 | 역할 | 주요 컬럼 |
 | --- | --- | --- |
-| **`posts`** | 분실물·습득물 게시물 정보 | `post_id`, `type` (`lost`/`found`), `title`, `category`, `color`, `campus`, `building`, `location`, `date`, `event_time`, `description`, `image_url`, `contact`, `password_hash`, `status` (`active`/`returned`), `ai_status` (`pending`/`completed`/`failed`/`skipped`) |
+| **`posts`** | 분실물·습득물 게시물 정보 | `post_id`, `type` (`lost`/`found`), `title`, `category`, `color`, `campus`, `building`, `location`, `date`, `event_time`, `description`, `image_url`, `contact`, `password_hash`, `status` (`active`/`returned`), `ai_status` (`pending`/`completed`/`failed`) |
 | **`post_embeddings`** | 게시물별 이미지·텍스트 임베딩 | `post_id` (FK), `image_embedding` (JSONB), `text_embedding` (JSONB), `model_id`, `dimension` |
 | **`match_results`** | AI 매칭 결과 및 세부 점수 | `query_post_id` (FK), `matched_post_id` (FK), `image_similarity`, `text_image_similarity`, `category_score`, `location_score`, `time_score`, `final_score`, `rank` (1~5) |
 
@@ -80,7 +80,7 @@ flowchart LR
 | Method | Endpoint | 설명 | 비고 |
 | --- | --- | --- | --- |
 | `GET` | `/api/health` | 백엔드·DB·AI 서버 통합 상태 확인 | 배포/시연 웜업 진단용 |
-| `GET` | `/api/items` | 게시물 목록 조회 | `type`, `category`, `campus`, `building`, `status`, `keyword`, `page`, `size` |
+| `GET` | `/api/items` | 게시물 목록 조회 | `type`, `category`, `campus`, `building` (복수 선택 지원), `status`, `keyword`, `page`, `size` |
 | `GET` | `/api/items/{post_id}` | 게시물 상세 조회 | `ai_status` 포함 |
 | `POST` | `/api/items` | 게시물 등록 | `multipart/form-data`, 비동기 AI 매칭 트리거 |
 | `GET` | `/api/items/{post_id}/matches` | AI 매칭 추천 결과 조회 | `active` 상태 후보만 `rank` 순 최대 5개 반환 |
@@ -92,7 +92,7 @@ flowchart LR
 ---
 
 ## 6. 프로젝트 구조
-
+```text
 FindU-BE/
 ├── app/
 │   ├── routers/
@@ -114,6 +114,7 @@ FindU-BE/
 ├── Dockerfile                   # python:3.12-slim 기반 컨테이너 빌드
 ├── README.md
 └── requirements.txt
+```
 
 ---
 
@@ -149,5 +150,6 @@ docker run -p 8000:8000 --env-file .env findu-be
 ### E2E 자동 검증 실행
 ```bash
 # 백엔드 서버 실행 상태에서 별도 터미널에서 실행
+# AI_MOCK_MODE=true 설정 필요
 python test_e2e.py
 ```
