@@ -1,4 +1,3 @@
-# 요청 횟수 초과 시 기존 공통 에러 응답 형식({"code", "message"})으로 429 반환
 
 from fastapi import Request
 from fastapi.responses import JSONResponse

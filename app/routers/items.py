@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/items", tags=["Items"])
 
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
-MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024  # 10MB
+MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024
 
 
 def get_post_or_404(db: Session, post_id: int) -> models.Post:
@@ -88,7 +88,6 @@ async def validate_image_file(image: UploadFile) -> None:
     await image.seek(0)
 
 
-# 1. 게시물 목록 조회 (GET /api/items)
 @router.get("", response_model=schemas.PostListResponse)
 def get_items(
     type: Optional[str] = Query(None, description="lost 또는 found"),
@@ -141,13 +140,11 @@ def get_items(
     }
 
 
-# 2. 게시물 상세 조회 (GET /api/items/{post_id})
 @router.get("/{post_id}", response_model=schemas.PostDetailResponse)
 def get_item_detail(post_id: int, db: Session = Depends(get_db)):
     return get_post_or_404(db, post_id)
 
 
-# 3. 게시물 등록 (POST /api/items)
 @router.post("", response_model=schemas.PostCreateResponse)
 @limiter.limit("30/minute")
 async def create_item(
@@ -214,7 +211,6 @@ async def create_item(
     }
 
 
-# 4. AI 매칭 결과 조회 (GET /api/items/{post_id}/matches)
 @router.get("/{post_id}/matches", response_model=schemas.MatchListResponse)
 def get_item_matches(post_id: int, db: Session = Depends(get_db)):
     post = get_post_or_404(db, post_id)
@@ -256,7 +252,6 @@ def get_item_matches(post_id: int, db: Session = Depends(get_db)):
     }
 
 
-# 5. 반환 상태 변경 (PATCH /api/items/{post_id}/status)
 @router.patch("/{post_id}/status", response_model=schemas.StatusUpdateResponse)
 @limiter.limit("30/minute")
 def update_item_status(
@@ -291,7 +286,6 @@ def update_item_status(
     }
 
 
-# 6. 게시물 수정 (PATCH /api/items/{post_id})
 @router.patch("/{post_id}", response_model=schemas.PostMessageResponse)
 @limiter.limit("30/minute")
 async def update_item(
@@ -417,7 +411,6 @@ async def update_item(
     }
 
 
-# 7. 게시물 삭제 (DELETE /api/items/{post_id})
 @router.delete("/{post_id}", response_model=schemas.PostMessageResponse)
 @limiter.limit("30/minute")
 async def delete_item(
@@ -445,7 +438,6 @@ async def delete_item(
     }
 
 
-# 8. AI 임베딩 및 매칭 재시도 (POST /api/items/{post_id}/ai/retry)
 @router.post("/{post_id}/ai/retry", response_model=schemas.PostCreateResponse)
 @limiter.limit("30/minute")
 def retry_item_ai(

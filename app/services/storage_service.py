@@ -9,7 +9,7 @@ from app.exceptions import APIException
 
 UPLOAD_DIR = "uploads"
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+MAX_FILE_SIZE = 10 * 1024 * 1024
 
 CONTENT_TYPE_MAP = {
     ".jpg": "image/jpeg",
@@ -42,7 +42,6 @@ async def upload_image(image: UploadFile, request: Request) -> str:
     supabase_key = os.getenv("SUPABASE_KEY", "")
     supabase_bucket = os.getenv("SUPABASE_BUCKET", "item-images")
 
-    # Supabase Storage 설정이 있으면 클라우드에 업로드
     if supabase_url and supabase_key:
         upload_url = f"{supabase_url}/storage/v1/object/{supabase_bucket}/{filename}"
         headers = {
@@ -63,7 +62,6 @@ async def upload_image(image: UploadFile, request: Request) -> str:
 
         return f"{supabase_url}/storage/v1/object/public/{supabase_bucket}/{filename}"
 
-    # 환경변수가 비어 있을 때만 기존 로컬 폴더에 저장 (테스트/폴백용)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     file_path = os.path.join(UPLOAD_DIR, filename)
     with open(file_path, "wb") as f:
@@ -74,7 +72,6 @@ async def upload_image(image: UploadFile, request: Request) -> str:
 
 
 async def delete_image(image_url: Optional[str]) -> None:
-    # 1. 지울 이미지 주소가 없으면 바로 종료
     if not image_url:
         return
 
@@ -84,7 +81,6 @@ async def delete_image(image_url: Optional[str]) -> None:
 
     public_prefix = f"/storage/v1/object/public/{supabase_bucket}/"
 
-    # 2. Supabase Storage 주소에서 파일 이름만 뽑아내어 삭제 요청
     if supabase_url and supabase_key and public_prefix in image_url:
         filename = image_url.split(public_prefix, 1)[1].split("?")[0]
         delete_url = f"{supabase_url}/storage/v1/object/{supabase_bucket}/{filename}"

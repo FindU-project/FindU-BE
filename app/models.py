@@ -20,7 +20,7 @@ class Post(Base):
     __tablename__ = "posts"
 
     post_id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
-    type = Column(String(10), nullable=False)  # lost / found
+    type = Column(String(10), nullable=False)
     title = Column(String(100), nullable=False)
     category = Column(String(50), nullable=False)
     color = Column(String(30), nullable=True)

@@ -1,4 +1,3 @@
-# 게시물 등록/수정 응답을 지연시키지 않도록 백그라운드에서 AI 서버 호출 및 DB 저장 처리
 
 from datetime import date
 import math
@@ -18,7 +17,6 @@ AI_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
 
 
 def _extract_local_image_path(image_url: str) -> str:
-    # 예: "http://localhost:8000/uploads/abc.jpg" -> "uploads/abc.jpg"
     if "/uploads/" in image_url:
         filename = image_url.split("/uploads/", 1)[1]
         return os.path.join("uploads", filename)
@@ -48,7 +46,6 @@ def _make_mock_vector(seed_text: str, dim: int = 512) -> List[float]:
 def _mock_embed(
     image_url: Optional[str], text_fields: Dict[str, str]
 ) -> Dict[str, Any]:
-    # 이미지가 있을 때만 image_embedding 생성, 텍스트는 항상 text_embedding 생성
     image_embedding = _make_mock_vector(image_url) if image_url else None
     combined_text = " ".join(v for v in text_fields.values() if v).strip()
     text_embedding = (
@@ -87,13 +84,11 @@ def _mock_match(
         q_txt = query.get("text_embedding")
         c_txt = cand.get("text_embedding")
 
-        # 1. 이미지 간 유사도 (양쪽 다 이미지가 있을 때만 계산)
         img_sim: Optional[float] = None
         if q_img and c_img:
             raw_img = _cosine_similarity(q_img, c_img)
             img_sim = round(0.65 + (raw_img * 0.35), 4)
 
-        # 2. 텍스트-이미지(또는 텍스트-텍스트) 유사도
         text_img_sim: Optional[float] = None
         if q_txt and c_img:
             raw_ti = _cosine_similarity(q_txt, c_img)
@@ -105,12 +100,10 @@ def _mock_match(
             raw_ti = _cosine_similarity(q_txt, c_txt)
             text_img_sim = round(0.60 + (raw_ti * 0.40), 4)
 
-        # 3. 메타데이터 세부 점수 3종 (카테고리 / 장소 / 시간)
         category_score = 1.0 if query["category"] == cand["category"] else 0.0
         location_score = 1.0 if query["location"] == cand["location"] else 0.2
         time_score = _calc_mock_time_score(query["date"], cand["date"])
 
-        # 가중합 계산 (초기 가중치: 이미지 50%, 텍스트-이미지 20%, 카테고리 15%, 장소 10%, 시간 5%)
         weighted_items = [
             (img_sim, 0.50),
             (text_img_sim, 0.20),
@@ -161,7 +154,7 @@ async def _request_embedding(post: models.Post) -> Dict[str, Any]:
 
     files = None
     if post.image_url:
-        # 로컬 경로면 디스크에서 읽고, 클라우드 URL이면 다운로드해서 AI 서버로 전달
+
         if "/uploads/" in post.image_url or not post.image_url.startswith(
             ("http://", "https://")
         ):
@@ -266,7 +259,6 @@ def _sync_reverse_matches(
     db: Session, source_post_id: int, matches: List[Dict[str, Any]], top_k: int = 5
 ) -> None:
     """양방향 매칭: 새/수정 게시물과 매칭된 기존 게시물들의 추천 목록에도 현재 게시물을 반영"""
-    # 1. 기존에 다른 게시물의 추천 목록에 들어가 있던 현재 게시물 기록 조회 및 제거
     existing_reverse_rows = (
         db.query(models.MatchResult)
         .filter(models.MatchResult.matched_post_id == source_post_id)
@@ -282,7 +274,7 @@ def _sync_reverse_matches(
         ).delete()
         db.flush()
 
-    # 2. 이번 매칭 결과의 각 후보 게시물 추천 목록에 현재 게시물을 역방향으로 추가
+
     for m in matches:
         target_query_id = m["post_id"]
         affected_query_ids.add(target_query_id)
@@ -296,13 +288,12 @@ def _sync_reverse_matches(
                 location_score=m.get("location_score"),
                 time_score=m.get("time_score"),
                 final_score=m["final_score"],
-                rank=0,  # 바로 아래 _recalculate_ranks에서 최종 순위 부여
+                rank=0, 
             )
         )
 
     db.flush()
 
-    # 3. 영향을 받은 모든 기존 게시물의 추천 목록 순위 재정렬 및 TOP 5 유지
     _recalculate_ranks(db, affected_query_ids, top_k=top_k)
 
 
@@ -311,7 +302,6 @@ async def _execute_matching(
 ) -> None:
     target_type = "found" if post.type == "lost" else "lost"
 
-    # 1차 후보 조회: 반대 유형, active 상태, 임베딩 존재, 동일 model_id
     candidate_rows = (
         db.query(models.Post, models.PostEmbedding)
         .join(
@@ -370,7 +360,6 @@ async def _execute_matching(
 
     matches = await _request_matching(query_payload, candidates_payload, top_k=5)
 
-    # 1) 현재 게시물의 기존 매칭 결과 초기화 후 최신 TOP 5 저장
     db.query(models.MatchResult).filter(
         models.MatchResult.query_post_id == post.post_id
     ).delete()
@@ -392,7 +381,6 @@ async def _execute_matching(
 
     db.flush()
 
-    # 2) 양방향 매칭: 매칭된 기존 게시물들의 추천 목록에도 현재 게시물 반영
     _sync_reverse_matches(db, post.post_id, matches, top_k=5)
 
 

@@ -1,4 +1,3 @@
-# 입출력 스키마 작성
 
 from datetime import date, datetime, time
 from typing import List, Optional
@@ -77,7 +76,7 @@ class PostMessageResponse(BaseModel):
 
 
 class StatusUpdateRequest(BaseModel):
-    status: str  # active / returned
+    status: str
     password: str
 
 

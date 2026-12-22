@@ -1,4 +1,4 @@
-# 협의돈 공통 에러 JSON 포맷
+
 from fastapi import Request
 from fastapi.responses import JSONResponse
 

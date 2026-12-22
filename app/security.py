@@ -1,4 +1,3 @@
-# 비밀번호 암호화 및 검증
 
 import hashlib
 import hmac
