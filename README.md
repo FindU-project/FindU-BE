@@ -9,7 +9,7 @@
 **FindU**는 캠퍼스 내 분실물과 습득물을 이미지·텍스트 멀티모달 AI로 자동 매칭해 주는 플랫폼입니다.  
 `FindU-BE`는 게시물 CRUD, 이미지 클라우드 스토리지 관리, 비동기 AI 매칭 파이프라인 오케스트레이션, 양방향 추천 순위 동기화 및 비회원 기반 보안 방어선을 담당하는 백엔드 서버입니다.
 
-- **진행 기간 / 담당:** 2026.11 ~ 2026.12 | Backend ([@seopx2](https://github.com/seopx2)
+- **진행 기간 / 담당:** 2026.11 ~ 2026.12 | Backend [@seopx2](https://github.com/seopx2)
 - **배포 URL:** [https://findu-be.onrender.com](https://findu-be.onrender.com)
 - **API 명세서 (Swagger):** [https://findu-be.onrender.com/docs](https://findu-be.onrender.com/docs)
 - **헬스체크:** [https://findu-be.onrender.com/api/health](https://findu-be.onrender.com/api/health)
@@ -53,7 +53,7 @@ flowchart LR
 
 ### ② 무이미지(텍스트 전용) 매칭 확장 및 수정 시 AI 연산 분기
 - `post_embeddings`를 `image_embedding`과 `text_embedding`(모두 `NULL` 허용, JSONB)으로 분리해 사진이 없는 분실물도 텍스트 설명만으로 AI 매칭이 실행되도록 지원합니다.
-- `PATCH /api/items/{post_id}` 수정 시 **이미지나 핵심 텍스트(`title`, `category`, `color`, `description`) 변경 시에만 재임베딩+재매칭(`run_embed_and_match`)**을 수행하고, 장소·날짜 등 메타데이터만 변경되면 **기존 벡터를 재사용해 점수만 재계산(`run_rematch_only`)**하도록 분기해 AI 서버 부하를 줄였습니다.
+- `PATCH /api/items/{post_id}` **수정 시 이미지나 핵심 텍스트(`title`, `category`, `color`, `description`) 변경 시에만 재임베딩+재매칭(`run_embed_and_match`)을 수행**하고, **장소·날짜 등 메타데이터만 변경되면 기존 벡터를 재사용해 점수만 재계산(`run_rematch_only`)하도록** 분기해 AI 서버 부하를 줄였습니다.
 
 ### ③ 외부 AI 장애 격리 및 병렬 개발용 `AI_MOCK_MODE`
 - AI 임베딩·매칭을 `BackgroundTasks`로 분리하고 `httpx` 타임아웃을 적용해, AI 서버 지연·장애 시에도 게시물 등록이 실패하지 않고 `ai_status: "failed"`로 격리되며 `POST /api/items/{post_id}/ai/retry`로 복구할 수 있습니다.
