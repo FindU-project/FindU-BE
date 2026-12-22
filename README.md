@@ -9,6 +9,7 @@
 **FindU**는 캠퍼스 내 분실물과 습득물을 이미지·텍스트 멀티모달 AI로 자동 매칭해 주는 플랫폼입니다.  
 `FindU-BE`는 게시물 CRUD, 이미지 클라우드 스토리지 관리, 비동기 AI 매칭 파이프라인 오케스트레이션, 양방향 추천 순위 동기화 및 비회원 기반 보안 방어선을 담당하는 백엔드 서버입니다.
 
+- **진행 기간 / 담당:** 2026.11 ~ 2026.12 | Backend ([@seopx2](https://github.com/seopx2)
 - **배포 URL:** [https://findu-be.onrender.com](https://findu-be.onrender.com)
 - **API 명세서 (Swagger):** [https://findu-be.onrender.com/docs](https://findu-be.onrender.com/docs)
 - **헬스체크:** [https://findu-be.onrender.com/api/health](https://findu-be.onrender.com/api/health)
